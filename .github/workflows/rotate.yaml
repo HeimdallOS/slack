@@ -2,19 +2,14 @@
 # Copyright The HeimdallOS Authors.
 
 # Publishes https://heimdallos.github.io/slack/, which forwards visitors to the
-# current invitation to the HeimdallOS Slack workspace, and replaces the
-# invitation when it is due (see rotate.py).
+# current invitation to the HeimdallOS Slack workspace (the INVITE_URL
+# variable), and opens an issue when the invitation is due for replacement.
 name: rotate-invite
 
 on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
-    inputs:
-      force:
-        description: Replace the invitation now
-        type: boolean
-        default: false
   push:
     branches: [main]
 
@@ -29,28 +24,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  rotate:
-    # Slack refuses the web client calls from GitHub-hosted runners (HTTP 403),
-    # so the job runs on the HeimdallOS runners in our own cluster.
-    runs-on: [self-hosted, heimdall]
-    env:
-      HAS_COOKIE: ${{ secrets.SLACK_D_COOKIE != '' }}
+  publish:
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      INVITE_URL: ${{ vars.INVITE_URL }}
+      INVITE_SET_AT: ${{ vars.INVITE_SET_AT }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create or keep the invitation
-        id: publish
-        env:
-          SLACK_D_COOKIE: ${{ secrets.SLACK_D_COOKIE }}
-          FORCE_ROTATE: ${{ inputs.force && 'true' || 'false' }}
-          INVITE_URL: ${{ vars.INVITE_URL }}
-          INVITE_SET_AT: ${{ vars.INVITE_SET_AT }}
-        run: |
-          old="$(python3 rotate.py publish site)"
-          echo "old=$old" >> "$GITHUB_OUTPUT"
+      - name: Write the page
+        run: python3 rotate.py publish site
 
       - uses: actions/configure-pages@v5
 
@@ -62,48 +48,17 @@ jobs:
         id: deploy
         uses: actions/deploy-pages@v4
 
-      - name: Check that the page leads to a working invitation
-        if: env.HAS_COOKIE == 'true'
-        env:
-          SLACK_D_COOKIE: ${{ secrets.SLACK_D_COOKIE }}
-        run: |
-          for i in 1 2 3 4 5 6; do
-            python3 rotate.py check https://heimdallos.github.io/slack/ && exit 0
-            sleep 20
-          done
-          exit 1
-
-      # the old invitation is turned off only after the page points to the new one
-      - name: Turn the old invitation off
-        if: steps.publish.outputs.old != ''
-        env:
-          SLACK_D_COOKIE: ${{ secrets.SLACK_D_COOKIE }}
-        run: python3 rotate.py revoke "${{ steps.publish.outputs.old }}"
-
-      - name: Check whether the hand-set invitation is due
+      - name: Check whether the invitation is due for replacement
         id: due
-        if: env.HAS_COOKIE != 'true'
         continue-on-error: true
-        env:
-          INVITE_SET_AT: ${{ vars.INVITE_SET_AT }}
-        run: python3 rotate.py due -
+        run: python3 rotate.py due
 
-      - name: Open an issue when the hand-set invitation is due
+      - name: Open an issue when the invitation is due
         if: steps.due.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="Replace the Slack invitation"
           if [ -z "$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number -q '.[].number')" ]; then
-            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "SLACK_D_COOKIE is not set, so the invitation in INVITE_URL is not replaced automatically. It was set on ${{ vars.INVITE_SET_AT }}: create a new one and update the variables as the README describes, then close this issue."
-          fi
-
-      - name: Open an issue when the rotation fails
-        if: failure() && github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          title="The Slack invitation could not be updated"
-          if [ -z "$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number -q '.[].number')" ]; then
-            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The scheduled run failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. If the log says the session token is missing, the SLACK_D_COOKIE secret has expired: see the README for how to replace it."
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The invitation in INVITE_URL was set on $INVITE_SET_AT and expires 30 days after that. Create a new one and update the variables as the README describes, then close this issue."
           fi
