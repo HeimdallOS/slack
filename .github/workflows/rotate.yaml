@@ -31,6 +31,8 @@ concurrency:
 jobs:
   rotate:
     runs-on: ubuntu-latest
+    env:
+      HAS_COOKIE: ${{ secrets.SLACK_D_COOKIE != '' }}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -42,6 +44,7 @@ jobs:
         env:
           SLACK_D_COOKIE: ${{ secrets.SLACK_D_COOKIE }}
           FORCE_ROTATE: ${{ inputs.force && 'true' || 'false' }}
+          INVITE_URL: ${{ vars.INVITE_URL }}
         run: |
           old="$(python3 rotate.py publish site)"
           echo "old=$old" >> "$GITHUB_OUTPUT"
@@ -57,6 +60,7 @@ jobs:
         uses: actions/deploy-pages@v4
 
       - name: Check that the page leads to a working invitation
+        if: env.HAS_COOKIE == 'true'
         env:
           SLACK_D_COOKIE: ${{ secrets.SLACK_D_COOKIE }}
         run: |
