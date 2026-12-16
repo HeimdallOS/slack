@@ -92,7 +92,9 @@ def request(url: str, data: dict | None = None, origin: str | None = None) -> st
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as err:
-        raise SlackError(f"{url.split('?')[0]}: HTTP {err.code}") from None
+        snippet = err.read(300).decode("utf-8", errors="replace")
+        snippet = re.sub(r"xox[a-z]-[A-Za-z0-9%._-]+", "xox?-…", " ".join(snippet.split()))
+        raise SlackError(f"{url.split('?')[0]}: HTTP {err.code}: {snippet[:200]}") from None
 
 
 TOKEN_PAGES = (
