@@ -75,6 +75,8 @@ def request(url: str, data: dict | None = None) -> str:
     req = urllib.request.Request(url, data=body)
     req.add_header("Cookie", f"d={cookie()}")
     req.add_header("User-Agent", USER_AGENT)
+    req.add_header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+    req.add_header("Accept-Language", "en-US,en;q=0.9")
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.read().decode("utf-8", errors="replace")
@@ -82,10 +84,27 @@ def request(url: str, data: dict | None = None) -> str:
         raise SlackError(f"{url.split('?')[0]}: HTTP {err.code}") from None
 
 
+TOKEN_PAGES = (
+    f"https://{WORKSPACE}.slack.com/",
+    f"https://{WORKSPACE}.slack.com/customize/emoji",
+    f"https://app.slack.com/client/{TEAM_ID}",
+    f"https://{WORKSPACE}.slack.com/ssb/redirect",
+)
+
+
 def session_token() -> str:
-    """Read the web client token (xoxc-...) from the workspace page."""
-    page = request(f"https://{WORKSPACE}.slack.com/")
-    match = re.search(r'"api_token"\s*:\s*"(xoxc-[^"]+)"', page)
+    """Read the web client token (xoxc-...) from a workspace page."""
+    match = None
+    for url in TOKEN_PAGES:
+        try:
+            page = request(url)
+        except SlackError as err:
+            print(f"{err}", file=sys.stderr)
+            continue
+        match = re.search(r'"api_token"\s*:\s*"(xoxc-[^"]+)"', page)
+        print(f"{url}: {len(page)} bytes, token {'found' if match else 'not found'}", file=sys.stderr)
+        if match:
+            break
     if not match:
         raise SlackError(
             "no session token on the workspace page: the cookie in SLACK_D_COOKIE "
