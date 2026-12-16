@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The HeimdallOS Authors.
+
+# Publishes https://heimdallos.github.io/slack/, which forwards visitors to the
+# current invitation to the HeimdallOS Slack workspace, and replaces the
+# invitation when it is due (see rotate.py).
+name: rotate-invite
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Replace the invitation now
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  issues: write
+
+concurrency:
+  group: rotate-invite
+  cancel-in-progress: false
+
+jobs:
+  rotate:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create or keep the invitation
+        id: publish
+        env:
+          SLACK_D_COOKIE: ${{ secrets.SLACK_D_COOKIE }}
+          FORCE_ROTATE: ${{ inputs.force && 'true' || 'false' }}
+        run: |
+          old="$(python3 rotate.py publish site)"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy the page
+        id: deploy
+        uses: actions/deploy-pages@v4
+
+      - name: Check that the page leads to a working invitation
+        env:
+          SLACK_D_COOKIE: ${{ secrets.SLACK_D_COOKIE }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            python3 rotate.py check https://heimdallos.github.io/slack/ && exit 0
+            sleep 20
+          done
+          exit 1
+
+      # the old invitation is turned off only after the page points to the new one
+      - name: Turn the old invitation off
+        if: steps.publish.outputs.old != ''
+        env:
+          SLACK_D_COOKIE: ${{ secrets.SLACK_D_COOKIE }}
+        run: python3 rotate.py revoke "${{ steps.publish.outputs.old }}"
+
+      - name: Open an issue when the rotation fails
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="The Slack invitation could not be updated"
+          if [ -z "$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number -q '.[].number')" ]; then
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The scheduled run failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. If the log says the session token is missing, the SLACK_D_COOKIE secret has expired: see the README for how to replace it."
+          fi
