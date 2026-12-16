@@ -31,7 +31,7 @@ The free plan has no public API for invitation links, so `rotate.py` uses the sa
 - `users.admin.createSharedInvite` creates a new link;
 - `users.sharedInvites.revoke` turns an old link off.
 
-The calls are signed in with the session cookie of a workspace admin, stored in the `SLACK_D_COOKIE` secret. The workflow publishes the page with GitHub Pages and opens an issue in this repository when a scheduled run fails.
+The calls are signed in with the session cookie of a workspace admin, stored in the `SLACK_D_COOKIE` secret. Until the secret is set, the workflow publishes the link from the `INVITE_URL` repository variable as it is and does not rotate it. The workflow publishes the page with GitHub Pages and opens an issue in this repository when a scheduled run fails.
 
 To replace the link at once, run the `rotate-invite` workflow by hand with **Replace the invitation now** checked:
 

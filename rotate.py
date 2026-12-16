@@ -18,6 +18,8 @@ Commands:
                             and print the code of the link to revoke after the
                             page is deployed (empty if nothing to revoke)
   rotate.py revoke <code>   turn the given link off
+                            (without SLACK_D_COOKIE, the INVITE_URL variable is
+                            published as it is, with no rotation)
   rotate.py check <url>     exit 1 unless the page at <url> leads to the live link
 
 Only the Python standard library is used.
@@ -172,6 +174,13 @@ def write_page(directory: str, inv: dict) -> None:
 
 
 def publish(directory: str) -> None:
+    fallback = os.environ.get("INVITE_URL", "").strip()
+    if not os.environ.get("SLACK_D_COOKIE", "").strip() and fallback:
+        # no admin session yet: publish the link set by hand, without rotating it
+        print("SLACK_D_COOKIE is not set: publishing INVITE_URL without rotation", file=sys.stderr)
+        write_page(directory, {"url": fallback})
+        print("")
+        return
     token = session_token()
     inv = current_invite(token)
     old_code = ""
