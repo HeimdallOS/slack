@@ -70,9 +70,12 @@ def cookie() -> str:
     return value
 
 
-def request(url: str, data: dict | None = None) -> str:
+def request(url: str, data: dict | None = None, origin: str | None = None) -> str:
     body = urllib.parse.urlencode(data).encode() if data is not None else None
     req = urllib.request.Request(url, data=body)
+    if origin:
+        req.add_header("Origin", origin)
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
     req.add_header("Cookie", f"d={cookie()}")
     req.add_header("User-Agent", USER_AGENT)
     req.add_header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -113,9 +116,25 @@ def session_token() -> str:
     return match.group(1)
 
 
+API_HOSTS = (f"https://{WORKSPACE}.slack.com", "https://slack.com", "https://app.slack.com")
+_api_host = None
+
+
 def call(token: str, method: str, **params) -> dict:
+    """Call a web client method, trying the hosts the web client uses until one answers."""
+    global _api_host
     data = {"token": token, **params}
-    raw = request(f"https://{WORKSPACE}.slack.com/api/{method}", data)
+    raw = None
+    for host in ([_api_host] if _api_host else API_HOSTS):
+        try:
+            raw = request(f"{host}/api/{method}", data, origin="https://app.slack.com")
+        except SlackError as err:
+            print(f"{err}", file=sys.stderr)
+            continue
+        _api_host = host
+        break
+    if raw is None:
+        raise SlackError(f"{method}: no API host accepted the call")
     result = json.loads(raw)
     if not result.get("ok"):
         raise SlackError(f"{method}: {result.get('error', 'unknown error')}")
